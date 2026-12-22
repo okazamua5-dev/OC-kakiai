@@ -30,12 +30,10 @@
 - Pages ソース: 作業ブランチ `arena/94eb031b-oc-kakiai` のルート（`/`）
 - 公開URLは Pages 有効化後に表示されます（通常 `https://okazamua5-dev.github.io/OC-kakiai/`）
 
-再有効化する場合は:
-
-```bash
-gh api repos/okazamua5-dev/OC-kakiai/pages -X POST \
-  -f 'source[branch]=arena/94eb031b-oc-kakiai' -f 'source[path]=/'
-```
+初回のみ、リポジトリの **Settings → Pages → Build and deployment → Deploy from a branch** で
+ブランチ `arena/94eb031b-oc-kakiai` / フォルダ `/ (root)` を選んで保存してください
+（Arena セッションのトークンには Pages 有効化権限がないため、API経由では有効化できませんでした）。
+保存後、数分で `https://okazamua5-dev.github.io/OC-kakiai/` が公開されます。
 
 以後の更新は、このブランチへ push するだけで Pages が再ビルドします。
 `main` へ取り込む場合は PR 経由でマージしてください。
