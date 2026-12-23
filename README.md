@@ -11,10 +11,11 @@
     - `client_id` uuid PK（ブラウザが生成し localStorage に保存）
     - `name` text（30文字まで）
     - `note` text（140文字まで）
-    - `art` text（250,000文字まで: 画像URL / アップロード画像のデータURL / テキスト絵）
+    - `art` text（250,000文字まで: 画像URL / アップロード画像のデータURL / キャンバスで描いた絵 / テキスト絵）
     - `status` `waiting` | `matched`
     - `partner_id` uuid（マッチした相手の `client_id` への外部キー）
-    - `created_at` timestamptz
+    - `created_at` timestamptz（**登録から5時間たった行は自動削除**。DBのpg_cron＋フロント側の期限切れ処理）
+    - `gift_art` text（マッチ後にキャンバスで描いて相手へ渡す交換絵のデータURL）
   - スキーマ再現: [`supabase/schema.sql`](supabase/schema.sql)
   - RLSポリシー: [`supabase/migrations/20261222010000_add_public_rls_policies.sql`](supabase/migrations/20261222010000_add_public_rls_policies.sql)
     （公開キューとして anon/authenticated に select/insert/update/delete を付与）
