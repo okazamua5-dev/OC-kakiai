@@ -10,7 +10,9 @@ create table if not exists public.oc_exchange_queue (
   status     text not null default 'waiting'
              check (status in ('waiting', 'matched')),
   partner_id uuid references public.oc_exchange_queue (client_id),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- マッチ後に相手へ渡す交換絵（キャンバスのデータURL）。5時間経過行は自動削除される
+  gift_art   text check (char_length(gift_art) <= 250000)
 );
 
 alter table public.oc_exchange_queue enable row level security;

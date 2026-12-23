@@ -232,3 +232,31 @@ textarea { resize: vertical; }
   box-shadow: 0 14px 30px rgba(43, 33, 24, 0.35); text-align: center;
 }
 .toast.is-error { background: #b3261e; }
+
+/* ---------- 描く機能 ---------- */
+.draw-canvas {
+  width: 100%; height: auto; display: block;
+  border: 2px solid var(--line); border-radius: 16px; background: #fff;
+  touch-action: none; cursor: crosshair;
+}
+.draw-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.swatch {
+  width: 30px; height: 30px; border-radius: 50%; padding: 0;
+  border: 2px solid var(--ink); cursor: pointer;
+}
+.swatch.is-active { outline: 3px solid var(--coral); outline-offset: 2px; }
+.draw-color {
+  width: 46px; height: 36px; padding: 2px; cursor: pointer;
+  border: 2px solid var(--line); border-radius: 10px; background: #fff;
+}
+.draw-size-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.88rem; margin: 0; }
+.draw-size { accent-color: var(--coral); width: 110px; }
+.tool-btn {
+  padding: 7px 14px; border-radius: 999px; border: 2px solid var(--line);
+  background: #fff; font: inherit; font-size: 0.86rem; font-weight: 700;
+  cursor: pointer; color: var(--ink-soft);
+}
+.tool-btn.is-active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.expire-note { color: #9a6b12; font-weight: 700; font-size: 0.88rem; margin: 6px 0 0; }
+.q-expire { color: #9a6b12; font-size: 0.78rem; font-weight: 700; margin: 4px 0 0; }
+.gift-title { font-weight: 900; margin: 18px 0 0; }

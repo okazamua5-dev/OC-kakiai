@@ -39,7 +39,7 @@
         </div>
         <ul class="hero-points">
           <li>🎲 相手はランダムで選ばれます</li>
-          <li>🖼️ 画像アップロード / URL / テキスト絵もOK</li>
+          <li>🖼️ 画像アップロード / URL / その場で描くのもOK</li>
           <li>🔐 登録はブラウザに保存され、キャンセルもいつでも可能</li>
         </ul>
       </div>
@@ -75,7 +75,7 @@
         <li>
           <span class="step-num">3</span>
           <h3>描き合い交換</h3>
-          <p>相手のOCを描いて、自分のOCと交換しましょう。描き終わったら登録を削除して完了です。</p>
+          <p>相手のOCを画面上で描いて「渡す」を押せば、相手にその絵が届きます。描き終わったら登録を削除して完了です。</p>
         </li>
       </ol>
     </section>
@@ -104,6 +104,7 @@
               <button type="button" class="seg-btn is-active" data-mode="upload" role="tab" aria-selected="true">画像をアップロード</button>
               <button type="button" class="seg-btn" data-mode="url" role="tab" aria-selected="false">画像URL</button>
               <button type="button" class="seg-btn" data-mode="text" role="tab" aria-selected="false">テキスト絵</button>
+              <button type="button" class="seg-btn" data-mode="draw" role="tab" aria-selected="false">✏️ 描いてみる</button>
             </div>
 
             <div class="mode-panel" data-panel="upload">
@@ -122,6 +123,23 @@
 
             <div class="mode-panel" data-panel="text" hidden>
               <textarea id="art-text" rows="6" maxlength="5000" placeholder="絵文字やテキストで描いたアートを貼り付けてください"></textarea>
+            </div>
+
+            <div class="mode-panel" data-panel="draw" hidden>
+              <canvas id="draw-canvas" class="draw-canvas" width="640" height="440" aria-label="OCを描くキャンバス"></canvas>
+              <div class="draw-tools" id="draw-tools-register">
+                <button type="button" class="swatch" data-color="#2b2118" style="background:#2b2118" aria-label="黒"></button>
+                <button type="button" class="swatch" data-color="#ff6b57" style="background:#ff6b57" aria-label="赤"></button>
+                <button type="button" class="swatch" data-color="#4f46e5" style="background:#4f46e5" aria-label="青"></button>
+                <button type="button" class="swatch" data-color="#0e9f8a" style="background:#0e9f8a" aria-label="緑"></button>
+                <button type="button" class="swatch" data-color="#f5b942" style="background:#f5b942" aria-label="黄"></button>
+                <button type="button" class="swatch" data-color="#e84393" style="background:#e84393" aria-label="ピンク"></button>
+                <input type="color" class="draw-color" value="#2b2118" aria-label="色を選ぶ" />
+                <label class="draw-size-label">太さ <input type="range" class="draw-size" min="1" max="24" value="4" /></label>
+                <button type="button" class="tool-btn draw-eraser">消しゴム</button>
+                <button type="button" class="tool-btn draw-clear">クリア</button>
+              </div>
+              <p class="hint">指やマウスで描けます。描いた絵はそのまま登録できます。</p>
             </div>
 
             <div id="art-preview" class="art-preview" hidden>
@@ -145,6 +163,7 @@
         <div id="my-art" class="my-art"></div>
         <p class="my-name" id="my-name"></p>
         <p class="my-note" id="my-note"></p>
+        <p id="my-expire-note" class="expire-note"></p>
 
         <div id="waiting-actions">
           <p class="status-text" id="waiting-text">相手が見つかるまで待機中です。</p>
@@ -172,6 +191,34 @@
         <div id="partner-art" class="partner-art"></div>
         <p class="my-name" id="partner-name"></p>
         <p class="my-note" id="partner-note"></p>
+        <div id="gift-wrap" hidden>
+          <p class="gift-title">🎁 あなたへの交換絵</p>
+          <div id="gift-art" class="partner-art"></div>
+        </div>
+      </div>
+
+      <!-- 相手のOCを描く -->
+      <div id="exchange-draw-card" class="card partner-card" hidden>
+        <h3 class="partner-title">✏️ 相手のOCを描いて渡そう</h3>
+        <p class="hint">上の相手のOCを見ながら、下のキャンバスに描いて「渡す」を押してください。相手の画面にその絵が届きます。</p>
+        <canvas id="exchange-canvas" class="draw-canvas" width="640" height="440" aria-label="相手のOCを描くキャンバス"></canvas>
+        <div class="draw-tools" id="draw-tools-exchange">
+          <button type="button" class="swatch" data-color="#2b2118" style="background:#2b2118" aria-label="黒"></button>
+          <button type="button" class="swatch" data-color="#ff6b57" style="background:#ff6b57" aria-label="赤"></button>
+          <button type="button" class="swatch" data-color="#4f46e5" style="background:#4f46e5" aria-label="青"></button>
+          <button type="button" class="swatch" data-color="#0e9f8a" style="background:#0e9f8a" aria-label="緑"></button>
+          <button type="button" class="swatch" data-color="#f5b942" style="background:#f5b942" aria-label="黄"></button>
+          <button type="button" class="swatch" data-color="#e84393" style="background:#e84393" aria-label="ピンク"></button>
+          <input type="color" class="draw-color" value="#2b2118" aria-label="色を選ぶ" />
+          <label class="draw-size-label">太さ <input type="range" class="draw-size" min="1" max="24" value="4" /></label>
+          <button type="button" class="tool-btn draw-eraser">消しゴム</button>
+          <button type="button" class="tool-btn draw-clear">クリア</button>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" id="send-gift-btn">🎁 描いた絵を相手に渡す</button>
+          <button type="button" class="btn btn-ghost" id="download-gift-btn">画像で保存</button>
+        </div>
+        <p id="gift-status" class="status-text"></p>
       </div>
     </section>
 

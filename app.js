@@ -78,6 +78,45 @@
 
   const encodeVal = (v) => encodeURIComponent(String(v));
 
+  /* ---------------- 5時間で自動削除 ---------------- */
+  function createdMs(row) {
+    const t = row && row.created_at ? Date.parse(row.created_at) : NaN;
+    return Number.isNaN(t) ? Date.now() : t;
+  }
+  function isExpired(row) {
+    return !!row && (Date.now() - createdMs(row) >= EXPIRE_MS);
+  }
+  function remainingLabel(row) {
+    const ms = EXPIRE_MS - (Date.now() - createdMs(row));
+    if (ms <= 0) return '期限切れ';
+    const totalMin = Math.ceil(ms / 60000);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return h > 0 ? `あと${h}時間${m}分` : `あと${m}分`;
+  }
+
+  const cleanupAttempted = new Set();
+  async function cleanupExpiredRows(rows) {
+    for (const row of rows || []) {
+      if (!row || !isExpired(row)) continue;
+      if (row.client_id === MY_ID) continue; // 自分のは refreshState で処理
+      if (cleanupAttempted.has(row.client_id)) continue;
+      cleanupAttempted.add(row.client_id);
+      try {
+        // 相手から参照されている場合は先に戻してから削除（FK回避）
+        if (row.status === 'matched') {
+          await rest(`${TABLE}?partner_id=eq.${encodeVal(row.client_id)}`, {
+            method: 'PATCH',
+            body: { status: 'waiting', partner_id: null },
+          });
+        }
+        await rest(`${TABLE}?client_id=eq.${encodeVal(row.client_id)}`, { method: 'DELETE' });
+      } catch (e) {
+        console.warn('[OC kakiai] expired cleanup failed:', e);
+      }
+    }
+  }
+
   /* ---------------- アート表示（安全にDOM生成） ---------------- */
   function isImageArt(art) {
     return typeof art === 'string' && (art.startsWith('data:image/') || /^https?:\/\//i.test(art));
@@ -145,6 +184,133 @@
     });
   }
 
+  /* ---------------- 描く機能（キャンバス） ---------------- */
+  function canvasToArtDataUrl(sourceCanvas) {
+    const maxEdge = 640;
+    const { width, height } = sourceCanvas;
+    const scale = Math.min(1, maxEdge / Math.max(width, height));
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(width * scale));
+    out.height = Math.max(1, Math.round(height * scale));
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(sourceCanvas, 0, 0, out.width, out.height);
+    let quality = 0.82;
+    let dataUrl = out.toDataURL('image/jpeg', quality);
+    while (dataUrl.length > ART_MAX && quality > 0.3) {
+      quality -= 0.12;
+      dataUrl = out.toDataURL('image/jpeg', quality);
+    }
+    return dataUrl;
+  }
+
+  function setupDrawing(canvas, toolbarRoot, onChange) {
+    const ctx = canvas.getContext('2d');
+    let drawing = false;
+    let last = null;
+    let erasing = false;
+    let color = '#2b2118';
+    let size = 4;
+
+    const colorInput = toolbarRoot ? toolbarRoot.querySelector('.draw-color') : null;
+    const sizeInput = toolbarRoot ? toolbarRoot.querySelector('.draw-size') : null;
+    const eraserBtn = toolbarRoot ? toolbarRoot.querySelector('.draw-eraser') : null;
+    const clearBtn = toolbarRoot ? toolbarRoot.querySelector('.draw-clear') : null;
+    const swatches = toolbarRoot ? [...toolbarRoot.querySelectorAll('.swatch')] : [];
+
+    function markSwatch() {
+      swatches.forEach((s) => s.classList.toggle('is-active', s.dataset.color === color && !erasing));
+    }
+    function pos(e) {
+      const r = canvas.getBoundingClientRect();
+      return {
+        x: (e.clientX - r.left) * (canvas.width / r.width),
+        y: (e.clientY - r.top) * (canvas.height / r.height),
+      };
+    }
+    function strokeTo(p) {
+      if (!last) return;
+      ctx.strokeStyle = erasing ? '#ffffff' : color;
+      ctx.lineWidth = size;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      drawing = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* noop */ }
+      last = pos(e);
+      strokeTo(last);
+      e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drawing) return;
+      const p = pos(e);
+      strokeTo(p);
+      last = p;
+    });
+    const endStroke = () => {
+      if (!drawing) return;
+      drawing = false;
+      last = null;
+      if (onChange) onChange();
+    };
+    canvas.addEventListener('pointerup', endStroke);
+    canvas.addEventListener('pointercancel', endStroke);
+
+    if (colorInput) {
+      colorInput.addEventListener('input', () => {
+        color = colorInput.value;
+        erasing = false;
+        if (eraserBtn) eraserBtn.classList.remove('is-active');
+        markSwatch();
+      });
+    }
+    if (sizeInput) {
+      sizeInput.addEventListener('input', () => { size = Number(sizeInput.value) || 4; });
+    }
+    if (eraserBtn) {
+      eraserBtn.addEventListener('click', () => {
+        erasing = !erasing;
+        eraserBtn.classList.toggle('is-active', erasing);
+        markSwatch();
+      });
+    }
+    swatches.forEach((s) => {
+      s.addEventListener('click', () => {
+        color = s.dataset.color;
+        if (colorInput) colorInput.value = color;
+        erasing = false;
+        if (eraserBtn) eraserBtn.classList.remove('is-active');
+        markSwatch();
+      });
+    });
+    markSwatch();
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (onChange) onChange();
+      });
+    }
+
+    return {
+      getArt: () => canvasToArtDataUrl(canvas),
+      isBlank: () => {
+        try {
+          const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < d.length; i += 4) { if (d[i] !== 0) return false; }
+          return true;
+        } catch (e) { return false; }
+      },
+      clear: () => ctx.clearRect(0, 0, canvas.width, canvas.height),
+    };
+  }
+
   /* ---------------- フォーム ---------------- */
   let currentMode = 'upload';
   let artValue = '';
@@ -172,6 +338,7 @@
       if (currentMode === 'upload') artValue = '';
       if (currentMode === 'url') artValue = $('#art-url').value.trim();
       if (currentMode === 'text') artValue = $('#art-text').value;
+      if (currentMode === 'draw') artValue = (registerDraw && !registerDraw.isBlank()) ? registerDraw.getArt() : '';
       updatePreview();
     });
   });
@@ -190,6 +357,51 @@
 
   $('#art-url').addEventListener('input', (e) => { artValue = e.target.value.trim(); updatePreview(); });
   $('#art-text').addEventListener('input', (e) => { artValue = e.target.value; updatePreview(); });
+
+  /* 描くキャンバス（登録用 / 交換絵用） */
+  const registerDraw = $('#draw-canvas') ? setupDrawing($('#draw-canvas'), $('#draw-tools-register'), () => {
+    if (currentMode === 'draw') {
+      artValue = registerDraw.isBlank() ? '' : registerDraw.getArt();
+      updatePreview();
+    }
+  }) : null;
+
+  const exchangeDraw = $('#exchange-canvas') ? setupDrawing($('#exchange-canvas'), $('#draw-tools-exchange'), null) : null;
+
+  const sendGiftBtn = $('#send-gift-btn');
+  if (sendGiftBtn) {
+    sendGiftBtn.addEventListener('click', async () => {
+      if (!myRow || myRow.status !== 'matched') { toast('マッチングしていません。', true); return; }
+      if (!exchangeDraw || exchangeDraw.isBlank()) { toast('先にキャンバスに描いてください。', true); return; }
+      const giftArt = exchangeDraw.getArt();
+      if (giftArt.length > ART_MAX) { toast('絵が大きすぎて渡せませんでした。もう少しシンプルに描いてください。', true); return; }
+      sendGiftBtn.disabled = true;
+      sendGiftBtn.textContent = '渡し中…';
+      try {
+        await patchRow(`client_id=eq.${MY_ID}`, { gift_art: giftArt });
+        myRow.gift_art = giftArt;
+        const st = $('#gift-status');
+        if (st) st.textContent = '🎁 相手に渡しました！相手の画面に届きます。';
+        toast('🎁 描いた絵を相手に渡しました！');
+      } catch (err) {
+        toast(`渡すのに失敗しました: ${err.message}`, true);
+      } finally {
+        sendGiftBtn.disabled = false;
+        sendGiftBtn.textContent = '🎁 描いた絵を相手に渡す';
+      }
+    });
+  }
+
+  const downloadGiftBtn = $('#download-gift-btn');
+  if (downloadGiftBtn) {
+    downloadGiftBtn.addEventListener('click', () => {
+      if (!exchangeDraw || exchangeDraw.isBlank()) { toast('先に描いてください。', true); return; }
+      const a = document.createElement('a');
+      a.href = exchangeDraw.getArt();
+      a.download = 'oc-gift.jpg';
+      a.click();
+    });
+  }
 
   /* ---------------- 状態管理 ---------------- */
   let myRow = null;
@@ -219,7 +431,17 @@
     $('#waiting-actions').hidden = matched;
     $('#matched-actions').hidden = !matched;
 
-    if (!matched) $('#partner-card').hidden = true;
+    const expireNote = $('#my-expire-note');
+    if (expireNote) expireNote.textContent = `⏰ この登録は ${remainingLabel(row)} で自動的に消えます（登録から5時間）`;
+
+    const drawCard = $('#exchange-draw-card');
+    if (drawCard) drawCard.hidden = !matched;
+
+    if (!matched) {
+      $('#partner-card').hidden = true;
+      const gw = $('#gift-wrap');
+      if (gw) gw.hidden = true;
+    }
   }
 
   async function fetchMyRow() {
@@ -237,7 +459,9 @@
       `${TABLE}?status=eq.waiting&client_id=neq.${MY_ID}` +
       `&select=client_id,name,note,art,created_at&order=created_at.asc&limit=50`
     );
-    return Array.isArray(rows) ? rows : [];
+    const list = Array.isArray(rows) ? rows : [];
+    void cleanupExpiredRows(list);
+    return list.filter((r) => !isExpired(r));
   }
 
   async function renderPartner(row) {
@@ -247,6 +471,12 @@
     renderArtInto($('#partner-art'), row.art);
     $('#partner-name').textContent = row.name || '';
     $('#partner-note').textContent = row.note || '';
+
+    const gw = $('#gift-wrap');
+    if (gw) {
+      if (row.gift_art) { gw.hidden = false; renderArtInto($('#gift-art'), row.gift_art); }
+      else gw.hidden = true;
+    }
   }
 
   /* ---------------- ガード付きマッチング ---------------- */
@@ -310,7 +540,8 @@
         `${TABLE}?status=eq.waiting&select=client_id,name,note,art,created_at&order=created_at.asc&limit=24`
       );
       const items = Array.isArray(rows) ? rows : [];
-      const others = items.filter((r) => r.client_id !== MY_ID);
+      void cleanupExpiredRows(items);
+      const others = items.filter((r) => r.client_id !== MY_ID && !isExpired(r));
       countEl.textContent = `${others.length}件待機中`;
 
       list.textContent = '';
@@ -337,7 +568,10 @@
         const note = document.createElement('p');
         note.className = 'q-note';
         note.textContent = row.note || '';
-        meta.append(name, note);
+        const exp = document.createElement('p');
+        exp.className = 'q-expire';
+        exp.textContent = `⏰ ${remainingLabel(row)}で消えます`;
+        meta.append(name, note, exp);
 
         item.append(thumb, meta);
         list.appendChild(item);
@@ -356,7 +590,12 @@
   async function refreshState() {
     try {
       const row = await fetchMyRow();
-      if (!row) {
+      if (row && isExpired(row)) {
+        myRow = row; // deleteMyRow が相手を waiting に戻す処理に使う
+        try { await deleteMyRow(); } catch (e) { console.warn('[OC kakiai] expired delete failed:', e); }
+        showFormOnly();
+        toast('⏰ 登録から5時間たったので自動で消えました。もう一度登録できます。');
+      } else if (!row) {
         showFormOnly();
       } else {
         renderMyRow(row);
@@ -385,12 +624,14 @@
 
     const name = $('#name-input').value.trim();
     const note = $('#note-input').value.trim();
-    const art = (artValue || '').trim();
+    const art = (currentMode === 'draw' && registerDraw && !registerDraw.isBlank())
+      ? registerDraw.getArt()
+      : (artValue || '').trim();
 
     if (!name) return showFormError('OCの名前を入力してください（30文字まで）。');
     if (name.length > 30) return showFormError('OCの名前は30文字までにしてください。');
     if (note.length > 140) return showFormError('メモは140文字までにしてください。');
-    if (!art) return showFormError('OCのイラスト（画像・URL・テキスト絵のいずれか）を用意してください。');
+    if (!art) return showFormError('OCのイラスト（画像・URL・描いてみる・テキスト絵のいずれか）を用意してください。');
     if (art.length > ART_MAX) return showFormError('イラストのデータが大きすぎます。もう少し小さな画像でお試しください。');
     if ((currentMode === 'url') && !/^https?:\/\//i.test(art)) {
       return showFormError('画像URLは https:// または http:// で始まるものにしてください。');
@@ -410,10 +651,10 @@
       }
       const inserted = await rest(TABLE, {
         method: 'POST',
-        body: { client_id: MY_ID, name, note, art, status: 'waiting', partner_id: null },
+        body: { client_id: MY_ID, name, note, art, status: 'waiting', partner_id: null, gift_art: null },
         prefer: 'return=representation',
       });
-      const row = (inserted && inserted[0]) || { client_id: MY_ID, name, note, art, status: 'waiting', partner_id: null };
+      const row = (inserted && inserted[0]) || { client_id: MY_ID, name, note, art, status: 'waiting', partner_id: null, gift_art: null };
       renderMyRow(row);
       toast('待機キューに登録しました！');
       await refreshState();
